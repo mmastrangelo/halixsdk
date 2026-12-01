@@ -45,26 +45,31 @@ function item(objKey: string, calculatedPrice: number, salesTax = 0) {
     };
 }
 
+function signedInContext(overrides: Record<string, any> = {}) {
+    return {
+        user: { objKey: 'user1' },
+        userProxy: {},
+        orgProxy: {},
+        orgProxyKey: 'orgProxy1',
+        orgKey: 'org1',
+        userProxyKey: 'userProxy1',
+        navigationContext: {
+            navigationKey: 'nav1',
+            navLevel: 'user',
+            userProxyElementId: 'member',
+            orgProxyElementId: 'club',
+            userProxyRequired: true,
+        },
+        ...overrides,
+    };
+}
+
 function initializeSignedIn(overrides: Record<string, any> = {}) {
     initialize({
         sandboxKey: 'sb',
         serviceAddress: 'https://svc',
         actionSubject: {},
-        userContext: {
-            user: { objKey: 'user1' },
-            userProxy: {},
-            orgProxy: {},
-            orgProxyKey: 'orgProxy1',
-            orgKey: 'org1',
-            userProxyKey: 'userProxy1',
-            navigationContext: {
-                navigationKey: 'nav1',
-                navLevel: 'user',
-                userProxyElementId: 'member',
-                orgProxyElementId: 'club',
-                userProxyRequired: true,
-            },
-        },
+        userContext: signedInContext(),
         params: {},
         authTokenRetriever: () => of('TOKEN'),
         ...overrides,
@@ -97,14 +102,14 @@ afterEach(() => {
 });
 
 describe('getCart / getCartAsObservable', () => {
-    it('loads the signed-in payer cart for the navigation user proxy element and computes totals', async () => {
+    it('loads the cart of the session user proxy for the navigation user proxy element and computes totals', async () => {
         mockedAxios.get.mockResolvedValueOnce({ data: { cart, items: [item('i1', 10, 0.5), item('i2', 5)] } });
 
         const result = await getCart();
 
         const [url, config] = mockedAxios.get.mock.calls[0];
         expect(url).toBe(CURRENT_CART_URL);
-        expect(config.params).toEqual({ payerElementId: 'member' });
+        expect(config.params).toEqual({ payerElementId: 'member', payerKey: 'userProxy1' });
         expect(config.headers).toEqual({ Authorization: 'Bearer TOKEN' });
         expect(result.cart.objKey).toBe('cart1');
         expect(result.itemCount).toBe(2);
@@ -121,6 +126,36 @@ describe('getCart / getCartAsObservable', () => {
 
         expect(result.itemCount).toBe(0);
         expect(result.total).toBe(0);
+    });
+
+    it('sends the payer key when the session user proxy is a record of the payer element', async () => {
+        initializeSignedIn({ userContext: signedInContext({ userProxy: { objKey: 'userProxy1', dataElementId: 'member' } }) });
+        mockedAxios.get.mockResolvedValueOnce({ data: { cart, items: [] } });
+
+        await getCart();
+
+        expect(mockedAxios.get.mock.calls[0][1].params).toEqual({ payerElementId: 'member', payerKey: 'userProxy1' });
+    });
+
+    it.each([
+        ['is missing', { userProxyKey: undefined }],
+        ['is empty', { userProxyKey: '' }],
+    ])('sends no payer key when the session user proxy key %s', async (_label, context) => {
+        initializeSignedIn({ userContext: signedInContext(context) });
+        mockedAxios.get.mockResolvedValueOnce({ data: { cart, items: [] } });
+
+        await getCart();
+
+        expect(mockedAxios.get.mock.calls[0][1].params).toEqual({ payerElementId: 'member' });
+    });
+
+    it('sends no payer key when the session user proxy is a record of another element', async () => {
+        initializeSignedIn({ userContext: signedInContext({ userProxy: { objKey: 'userProxy1', dataElementId: 'staff' } }) });
+        mockedAxios.get.mockResolvedValueOnce({ data: { cart, items: [] } });
+
+        await getCart();
+
+        expect(mockedAxios.get.mock.calls[0][1].params).toEqual({ payerElementId: 'member' });
     });
 
     it('requires the navigation user proxy element for a signed-in user', async () => {
@@ -237,7 +272,7 @@ describe('addToCart', () => {
         await addToCart({ dataElementId: 'eventTicket', objKey: 'ticket1' });
 
         expect(mockedAxios.get.mock.calls[0][1].headers).toEqual({ Authorization: 'Bearer TOKEN' });
-        expect(mockedAxios.get.mock.calls[0][1].params).toEqual({ payerElementId: 'member' });
+        expect(mockedAxios.get.mock.calls[0][1].params).toEqual({ payerElementId: 'member', payerKey: 'userProxy1' });
         expect(mockedAxios.post.mock.calls[0][2].headers).toEqual({ Authorization: 'Bearer TOKEN' });
     });
 });
@@ -274,6 +309,18 @@ describe('guest cart', () => {
         expect(config.params).toBeUndefined();
         expect(result.cart.guest).toBe(true);
         expect(result.total).toBe(8);
+    });
+
+    it('sends no payer key for a guest even when the context names a user proxy', async () => {
+        initializeGuest({
+            guestCartHandle: { cartKey: 'guestCart', cartToken: 'GUEST' },
+            userContext: signedInContext({ user: undefined }),
+        });
+        mockedAxios.get.mockResolvedValueOnce({ data: { cart: guestCart, items: [] } });
+
+        await getCart();
+
+        expect(mockedAxios.get.mock.calls[0][1].params).toBeUndefined();
     });
 
     it('adds to the guest cart with the cart token on every request and dispatches the cart change', async () => {

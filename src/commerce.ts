@@ -22,7 +22,8 @@
  * Every successful cart change dispatches a `halix:cart-changed` event on `document`, which keeps the shell's
  * cart icon in step with element code; `cartChanges()` observes the same events for elements that show a badge.
  *
- * A signed-in shopper uses the payer cart of the navigation's user proxy element. An anonymous shopper on a public
+ * A signed-in shopper uses the cart of the session's user proxy (`userContext.userProxyKey`), a payer of the
+ * navigation's user proxy element. An anonymous shopper on a public
  * page uses the guest cart that the host page holds: the functions send its token instead of a session, and the
  * server allows a guest to add only objects whose `guestPurchaseAllowed` is true. When the page holds no guest cart
  * yet, `addToCart` asks the host to create one; reading the cart never creates one.
@@ -189,9 +190,9 @@ export class CommerceError extends Error {
 // ================================================================================
 
 /**
- * Returns the current shopper's cart with its items, item count and totals. A signed-in user's cart is the payer
- * cart for the navigation's user proxy element, created on first use; an anonymous shopper's is the host page's
- * guest cart.
+ * Returns the current shopper's cart with its items, item count and totals. A signed-in user's cart is the cart
+ * of the session's user proxy, a payer of the navigation's user proxy element, created on first use; an anonymous
+ * shopper's is the host page's guest cart.
  *
  * @returns Promise<Cart>
  * @throws CommerceError when the server refuses the request
@@ -382,6 +383,8 @@ interface CartAccess {
     headers: Record<string, string>;
     /** The signed-in payer element; a guest has none because the token names the cart. */
     payerElementId?: string;
+    /** The session's user proxy, when it is a record of the payer element. */
+    payerKey?: string;
     guest: boolean;
 }
 
@@ -405,7 +408,11 @@ async function cartAccess(options: { createGuestCart?: boolean } = {}): Promise<
         if (!payerElementId) {
             throw new Error('userContext.navigationContext.userProxyElementId is required for the shopping cart; the current navigation has no user proxy element.');
         }
-        return { headers: { Authorization: `Bearer ${authToken}` }, payerElementId, guest: false };
+        // The session's user proxy is the payer. With no key, or a user proxy of another element, the server
+        // finds the payer from the user account, as it did before the key was sent.
+        const userProxyElementId = userContext.userProxy?.dataElementId ?? payerElementId;
+        const payerKey = userProxyElementId === payerElementId ? userContext.userProxyKey || undefined : undefined;
+        return { headers: { Authorization: `Bearer ${authToken}` }, payerElementId, payerKey, guest: false };
     }
 
     let handle = getGuestCartHandle();
@@ -432,7 +439,9 @@ async function loadCurrentCart(access: CartAccess): Promise<CurrentCartResponse>
     const url = cartUrl(CURRENT_CART_URL, { organizationKey });
     const current = await send<CurrentCartResponse>(access, () => axios.get(url, {
         headers: access.headers,
-        params: access.payerElementId ? { payerElementId: access.payerElementId } : undefined,
+        params: access.payerElementId
+            ? { payerElementId: access.payerElementId, ...(access.payerKey ? { payerKey: access.payerKey } : {}) }
+            : undefined,
     }));
     if (!current?.cart?.objKey) {
         throw new CommerceError('The current cart could not be resolved.', { response: current });

@@ -208,7 +208,7 @@ try {
 | `cartChanges()` | Observable of cart changes from the SDK, other elements and the shell, for a cart badge |
 
 Notes:
-- A signed-in user's cart is the payer cart for the navigation's user proxy element (`userContext.navigationContext.userProxyElementId`).
+- A signed-in user's cart is the cart of the session's user proxy (`userContext.userProxyKey`), a payer of the navigation's user proxy element (`userContext.navigationContext.userProxyElementId`). When the context has no user proxy key, the server finds the payer from the user account.
 - An anonymous shopper on a public page uses the guest cart the page holds. `initialize` takes it as `guestCartHandle` (`{ cartKey, cartToken }`) beside `authTokenRetriever`; `initializeContext` from `@halix/customelement-sdk` passes the context's handle. When the token retriever returns no token, the commerce functions send the handle's token in `X-Halix-Cart-Token` and no `Authorization` header. The handle is read on every call, so a guest cart the page creates after initialization is used. When the page holds no guest cart yet, `addToCart` calls the host's `ensureGuestCartHandle` (also passed by `initializeContext`) to create one; `getCart` and the other reads never create a cart.
 - A guest can add only objects whose `guestPurchaseAllowed` is true; any other add is rejected with the server's reason. With neither a token nor a guest cart the functions throw an error naming guest checkout, and a guest cart the server no longer accepts throws `CommerceError` with `errorCode` `GuestCartAccessDenied`.
 - Only the commerce functions use the guest cart; the other SDK modules are unchanged for anonymous shoppers.
